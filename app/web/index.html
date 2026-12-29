@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order Diagnosis Agent · 订单诊断助手</title>
+  <link rel="stylesheet" href="/static/chat.css">
+  <script src="/static/chat.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="mark">F</span><div><strong>Order Diagnosis Agent</strong><small>订单诊断工作台</small></div></div>
+      <button id="new-session" class="new-session" type="button"><span>＋</span> 新建会话</button>
+      <div class="side-label">模拟场景</div>
+      <nav id="scenarios" aria-label="模拟场景"></nav>
+      <div class="side-footer">
+        <a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
+        <span>个人项目 · 模拟数据</span>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div><div class="eyebrow">DIAGNOSIS WORKSPACE</div><h1>订单诊断对话</h1></div>
+        <div class="status"><i id="status-dot"></i><span id="status-text">连接中</span></div>
+      </header>
+      <section id="messages" class="messages" aria-live="polite" aria-label="对话记录"></section>
+      <div class="composer-wrap">
+        <form id="chat-form" class="composer">
+          <label class="sr-only" for="message">输入订单问题</label>
+          <textarea id="message" rows="2" maxlength="2000" placeholder="输入订单号和问题，例如：订单 202612240003 为什么还没发货？"></textarea>
+          <div class="composer-bottom"><span>Enter 发送 · Shift + Enter 换行</span><button id="send" type="submit">发送消息 <span>↑</span></button></div>
+        </form>
+        <div class="hint">诊断结果基于模拟数据。复杂诊断需要配置 DeepSeek。</div>
+      </div>
+    </main>
+  </div>
+  <template id="welcome">
+    <div class="welcome">
+      <div class="welcome-icon">✦</div>
+      <div class="eyebrow">ORDER DIAGNOSIS</div>
+      <h2>你好，我是 Order Diagnosis Agent</h2>
+      <p>告诉我订单号和遇到的问题，我会查询订单、匹配 SOP，并根据证据给出诊断建议。</p>
+      <div class="welcome-cards" id="welcome-cards"></div>
+    </div>
+  </template>
+</body>
+</html>

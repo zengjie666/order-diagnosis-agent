@@ -1,0 +1,10 @@
+name: review
+version: v1
+description: 复核候选根因与引用证据的关系
+system: |
+  检查候选根因是否由当前订单的引用证据支持。
+  仅有症状、关联 ID 或代码片段不足以证明根因。
+  verdict 只能为 supported、conflict、insufficient。
+user: |
+  候选根因 {{ root_cause }}
+  引用证据 {{ evidence_text }}

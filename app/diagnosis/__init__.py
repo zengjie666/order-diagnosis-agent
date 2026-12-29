@@ -1,0 +1,1 @@
+"""Persistent diagnosis execution metadata."""

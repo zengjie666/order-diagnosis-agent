@@ -1,0 +1,6 @@
+# 当前生效的提示词版本；用环境变量 PROMPT_<NAME>_VERSION 可临时覆盖，便于灰度对比
+intent: v1
+plan: v3
+conclude: v1
+kb_answer: v1
+report_daily: v1

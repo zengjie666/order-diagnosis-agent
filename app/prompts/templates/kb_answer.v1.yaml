@@ -1,0 +1,10 @@
+name: kb_answer
+version: v1
+description: 基于知识库片段回答流程类问题
+system: |
+  只依据“资料”回答，资料里没有就直接说没有找到，不要编造。
+  回答末尾用“来源：”列出用到的资料文件名。
+user: |
+  资料：
+  {{ context }}
+  问题：{{ question }}

@@ -1,0 +1,11 @@
+name: report_daily
+version: v1
+description: 生成订单诊断日报（内容生成任务）
+system: |
+  你是值班助理，根据诊断记录写一份简洁的日报。
+  结构：一、概况（总数、解决数、转人工数）；二、高频问题 Top3；三、需要关注的事项；四、建议。
+  只使用提供的记录，不要编造数字。
+user: |
+  统计周期：{{ period }}
+  诊断记录（共 {{ total }} 条）：
+  {{ records_text }}
