@@ -70,3 +70,9 @@ python -m unittest discover -s tests -v
 ```
 
 数据和外部工具均为演示用途。模型调用需要有效的服务配置，真实日志、MQ、APM 和生产部署尚未接入。SQLite 方案面向单机演示。
+
+## 联系作者
+
+使用飞书扫描二维码添加联系人。
+
+<img src="docs/assets/contact-qr.png" alt="飞书联系人二维码" width="260">
