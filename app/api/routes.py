@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.rag.ingest import ingest
@@ -10,8 +12,10 @@ from app.tools.desensitize import mask_text
 from app.intent.rules import extract_order_no
 from app.pipeline.stages import GraphStage
 from app.diagnosis.store import TaskConflict
+from app.diagnosis.progress import enqueue, subscribe, unsubscribe
 
 router = APIRouter(prefix="/api")
+_stream_tasks: set[asyncio.Task] = set()
 
 
 class ChatIn(BaseModel):
@@ -28,7 +32,11 @@ class JobIn(BaseModel):
 
 @router.post("/chat")
 async def chat(body: ChatIn, request: Request):
-    """同步体验：提交到流水线后等待结果（飞书机器人回调可改为异步 + 回消息）。"""
+    return await perform_chat(body, request)
+
+
+async def perform_chat(body: ChatIn, request: Request, on_task=None):
+    """Shared chat execution for JSON and progress-stream responses."""
     s = request.app.state.ctx
     sess = s.sessions.get(body.session_id)
     pending = sess.get("pending_task_id")
@@ -40,6 +48,8 @@ async def chat(body: ChatIn, request: Request):
     requested_order = extract_order_no(body.text)
     if (pending and s.diagnosis and body.text.strip()
             and (not requested_order or requested_order == sess.get("order_no"))):
+        if on_task:
+            on_task(pending)
         try:
             final = await s.diagnosis.run(pending, message=body.text.strip()[:2000])
         except TaskConflict as exc:
@@ -59,6 +69,8 @@ async def chat(body: ChatIn, request: Request):
         job = await s.runner.submit("chat", {"text": body.text, "session": dict(sess), "session_id": body.session_id, "user_id": body.user_id, "notify": body.notify})
     except asyncio.QueueFull:
         raise HTTPException(429, "系统繁忙，请稍后再试")
+    if on_task:
+        on_task(job.id)
     try:
         job = await s.runner.wait(job.id, timeout=120)
     except asyncio.TimeoutError:
@@ -73,6 +85,52 @@ async def chat(body: ChatIn, request: Request):
     sess["history"] = history
     s.sessions.put(body.session_id, sess)
     return job.result
+
+
+@router.post("/chat/stream")
+async def chat_stream(body: ChatIn, request: Request):
+    """Stream public execution steps, followed by the same result as /chat."""
+    async def events():
+        queue = asyncio.Queue(maxsize=256)
+        task_ids = []
+        active = True
+
+        def attach(task_id):
+            if active:
+                task_ids.append(task_id)
+                subscribe(task_id, queue)
+                enqueue(queue, {"type": "task", "task_id": task_id})
+
+        async def execute():
+            try:
+                result = await perform_chat(body, request, attach)
+                enqueue(queue, {"type": "result", "result": result})
+            except HTTPException as exc:
+                enqueue(queue, {"type": "error", "message": str(exc.detail)})
+            except Exception:
+                enqueue(queue, {"type": "error", "message": "诊断请求失败，请稍后重试。"})
+
+        task = asyncio.create_task(execute())
+        _stream_tasks.add(task)
+        task.add_done_callback(_stream_tasks.discard)
+        try:
+            yield "data: " + json.dumps({"type": "connected"}, ensure_ascii=False) + "\n\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                if event["type"] in {"result", "error"}:
+                    break
+        finally:
+            active = False
+            for task_id in task_ids:
+                unsubscribe(task_id, queue)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/jobs")
