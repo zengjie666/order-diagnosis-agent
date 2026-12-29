@@ -15,6 +15,7 @@ from typing import Any
 from app.core.config import settings
 from app.tools.postprocess import shrink_result
 from app.diagnosis.tool_context import tool_context
+from app.diagnosis.progress import emit, tool_label
 
 log = logging.getLogger(__name__)
 READ_ONLY = {"get_order", "get_logistics", "search_logs", "get_trace", "read_code", "get_mq_delivery", "get_mq_consumption"}
@@ -77,16 +78,20 @@ class ToolHub:
         if context is None:
             return await self._call(name, args, shrink)
         store, task_id, owner = context
+        label = tool_label(name)
         # The same task can revisit a step after a checkpoint replay.
         call_id, cached, result = store.begin_call(
             task_id, name, args, name in READ_ONLY, settings.tool_result_ttl_s, owner)
         if cached:
+            emit(task_id, {"type": "tool", "label": label, "status": "cached"})
             return result
+        emit(task_id, {"type": "tool", "label": label, "status": "running"})
         try:
             result = await self._call(name, args, shrink)
         except BaseException as exc:
             status = "UNKNOWN" if isinstance(exc, (TimeoutError, asyncio.CancelledError)) or name not in READ_ONLY else "FAILED"
             store.end_call(call_id, status, error=type(exc).__name__, owner=owner)
+            emit(task_id, {"type": "tool", "label": label, "status": "failed"})
             raise
         failed = isinstance(result, dict) and (result.get("error") or result.get("status") == "unavailable")
         if failed:
@@ -94,6 +99,7 @@ class ToolHub:
                            error="tool_result_error", owner=owner)
         else:
             store.end_call(call_id, "SUCCESS", result=result, owner=owner)
+        emit(task_id, {"type": "tool", "label": label, "status": "failed" if failed else "done"})
         return result
 
     async def _call(self, name: str, args: dict, shrink: bool = True) -> Any:

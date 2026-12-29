@@ -33,9 +33,38 @@ function element(tag, className, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+function scenarioIcon(scenario) {
+  if (/费用|金额/.test(scenario.title)) return "coin";
+  if (/支付|付款/.test(scenario.title)) return "coin";
+  if (/超时|超时未/.test(scenario.title)) return "clock";
+  if (/发货|物流|履约|MQ/.test(scenario.title)) return "truck";
+  if (/页面/.test(scenario.title)) return "chat";
+  return "box";
+}
+function scenarioContent(scenario) {
+  const badge = element("span", "scenario-icon");
+  badge.append(icon(scenarioIcon(scenario)));
+  const label = element("span", "scenario-label");
+  label.append(element("strong", "", scenario.title), element("small", "", scenario.id));
+  return [badge, label];
+}
 function scrollDown() { messages.scrollTop = messages.scrollHeight; }
 function choose(scenario) {
   if (busy) return;
+  document.querySelectorAll(".scenario").forEach(button => {
+    const selected = button.dataset.order === scenario.id;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
   input.value = scenario.text;
   input.focus();
 }
@@ -45,7 +74,9 @@ function welcome() {
   for (const scenario of scenarios.slice(0, 4)) {
     const card = element("button", "suggestion");
     card.type = "button";
-    card.append(element("strong", "", scenario.title), element("small", "", scenario.id));
+    const arrow = icon("arrow");
+    arrow.classList.add("card-arrow");
+    card.append(...scenarioContent(scenario), arrow);
     card.addEventListener("click", () => choose(scenario));
     cards.append(card);
   }
@@ -53,7 +84,13 @@ function welcome() {
 function addMessage(role, text, result) {
   messages.querySelector(".welcome")?.remove();
   const row = element("div", "message " + role);
-  const avatar = element("div", "avatar", role === "user" ? "你" : "F");
+  const avatar = element("div", "avatar", role === "user" ? "你" : role === "error" ? "!" : "");
+  if (role === "assistant") {
+    const image = element("img", "assistant-avatar");
+    image.src = "/static/xiaoju-avatar.jpg";
+    image.alt = "小橘";
+    avatar.append(image);
+  }
   const bubble = element("div", "bubble", text);
   if (result?.outcome === "handoff" && result.contact?.qr_url) {
     const card = element("div", "contact-card");
@@ -84,10 +121,90 @@ function addMessage(role, text, result) {
   scrollDown();
   return row;
 }
+
+function createProgress(row) {
+  const bubble = row.querySelector(".bubble");
+  bubble.textContent = "";
+  const panel = element("details", "progress-panel");
+  panel.open = true;
+  const summary = element("summary", "progress-summary");
+  const title = element("span", "", "小橘正在排查");
+  summary.append(icon("paw"), title);
+  const list = element("ol", "progress-list");
+  panel.append(summary, list);
+  bubble.append(panel);
+  const active = new Map();
+  let count = 0;
+  return {
+    panel,
+    update(event) {
+      if (event.type !== "step" && event.type !== "tool") return;
+      const key = event.type + ":" + (event.name || event.label);
+      let item = active.get(key);
+      if (!item || event.status === "running" || event.status === "cached") {
+        item = element("li", "progress-item");
+        const dot = element("span", "progress-dot");
+        const content = element("div", "progress-content");
+        content.append(element("span", "progress-label", event.label));
+        item.append(dot, content);
+        list.append(item);
+        active.set(key, item);
+        count++;
+      }
+      item.dataset.status = event.status;
+      const content = item.querySelector(".progress-content");
+      let detail = content.querySelector(".progress-detail");
+      const text = event.detail || (event.status === "cached" ? "复用已查询结果" :
+        event.status === "failed" ? "本步骤未完成" : "");
+      if (text) {
+        if (!detail) {
+          detail = element("small", "progress-detail");
+          content.append(detail);
+        }
+        detail.textContent = text;
+      }
+      scrollDown();
+    },
+    finish(failed = false) {
+      title.textContent = (failed ? "排查过程未完成" : "排查过程") + (count ? " · " + count + " 项" : "");
+      panel.classList.add(failed ? "progress-failed" : "progress-finished");
+      panel.open = false;
+    }
+  };
+}
+
+async function readChatStream(response, progress) {
+  if (!response.ok || !response.body) throw new Error("服务暂时不可用");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), {stream: !done});
+      let end;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const data = frame.split("\n").find(line => line.startsWith("data: "));
+        if (!data) continue;
+        const event = JSON.parse(data.slice(6));
+        if (event.type === "result") return event.result;
+        if (event.type === "error") throw new Error(event.message || "诊断请求失败");
+        progress.update(event);
+      }
+      if (done) throw new Error("连接提前结束，请重新查询任务状态");
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
 for (const scenario of scenarios) {
   const button = element("button", "scenario");
   button.type = "button";
-  button.append(element("strong", "", scenario.title), element("small", "", scenario.id));
+  button.dataset.order = scenario.id;
+  button.setAttribute("aria-pressed", "false");
+  button.append(...scenarioContent(scenario));
   button.addEventListener("click", () => choose(scenario));
   document.getElementById("scenarios").append(button);
 }
@@ -96,6 +213,10 @@ reset.addEventListener("click", () => {
   sessionId = makeSession();
   sessionStorage.setItem("diagnosis-session", sessionId);
   input.value = "";
+  document.querySelectorAll(".scenario").forEach(button => {
+    button.classList.remove("selected");
+    button.setAttribute("aria-pressed", "false");
+  });
   welcome();
   input.focus();
 });
@@ -113,20 +234,24 @@ form.addEventListener("submit", async event => {
   send.disabled = reset.disabled = true;
   input.value = "";
   addMessage("user", text);
-  const pending = addMessage("assistant", "正在查询和分析，请稍候…");
+  const pending = addMessage("assistant", "小橘正在查询和分析，请稍候…");
+  const progress = createProgress(pending);
   try {
-    const response = await fetch("/api/chat", {
+    const response = await fetch("/api/chat/stream", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({session_id: sessionId, text})
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "请求失败");
+    const result = await readChatStream(response, progress);
+    progress.finish();
     pending.remove();
-    addMessage("assistant", result.answer || "没有返回文本。", result);
+    const completed = addMessage("assistant", result.answer || "没有返回文本。", result);
+    completed.querySelector(".bubble").prepend(progress.panel);
   } catch (error) {
+    progress.finish(true);
     pending.remove();
-    addMessage("error", "请求失败：" + error.message);
+    const failed = addMessage("error", "请求失败：" + error.message);
+    failed.querySelector(".bubble").prepend(progress.panel);
     input.value = text;
   } finally {
     busy = false;
